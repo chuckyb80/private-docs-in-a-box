@@ -1,0 +1,10 @@
+[Unit]
+Description=Run the pdib update every Sunday night
+
+[Timer]
+OnCalendar=Sun *-*-* 03:30:00
+RandomizedDelaySec=20m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

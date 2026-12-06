@@ -1,0 +1,37 @@
+# HTTPS front door. "tls internal" makes Caddy its own certificate authority,
+# so it works with no internet and no public DNS. Install Caddy's root
+# certificate on staff machines once (see docs/ARCHITECTURE.md).
+
+{
+	admin off
+}
+
+http://{$PDIB_HOSTNAME} {
+	redir https://{host}{uri} permanent
+}
+
+{$PDIB_HOSTNAME} {
+	tls internal
+
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+
+	# Who connected, when, to what. Part of the client's evidence pack.
+	log {
+		output file /data/logs/access.log {
+			roll_size 50MiB
+			roll_keep 20
+			roll_keep_for 2160h
+		}
+		format json
+	}
+
+	reverse_proxy open-webui:8080
+}

@@ -1,0 +1,8 @@
+.env
+logs/
+reports/
+evidence-*/
+evidence-*.tar.gz
+pdib-bundle-*.tar
+pdib-root.crt
+ansible/inventory.ini

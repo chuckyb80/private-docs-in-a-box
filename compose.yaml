@@ -1,0 +1,135 @@
+# Private Docs in a Box - core stack
+# Everything that touches client documents sits on the "backend" network,
+# which is internal: those containers cannot reach the internet.
+# Only Caddy (HTTPS front door) is on a network with outside access.
+
+name: pdib
+
+services:
+  caddy:
+    image: caddy:${CADDY_TAG:-2}
+    restart: unless-stopped
+    ports:
+      - "${BIND_ADDR:-0.0.0.0}:80:80"
+      - "${BIND_ADDR:-0.0.0.0}:443:443"
+    environment:
+      PDIB_HOSTNAME: ${PDIB_HOSTNAME:-docs.local}
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [frontend, backend]
+    depends_on: [open-webui]
+
+  open-webui:
+    image: ghcr.io/open-webui/open-webui:${OPENWEBUI_TAG:-main}
+    restart: unless-stopped
+    environment:
+      WEBUI_SECRET_KEY: ${WEBUI_SECRET_KEY:?run scripts/install.sh to generate secrets}
+      WEBUI_NAME: ${WEBUI_NAME:-Private Docs}
+      OLLAMA_BASE_URL: http://ollama:11434
+      ENABLE_OPENAI_API: "false"
+      # Documents: Docling reads them, Ollama embeds them, Qdrant stores the vectors
+      CONTENT_EXTRACTION_ENGINE: docling
+      DOCLING_SERVER_URL: http://docling:5001
+      RAG_EMBEDDING_ENGINE: ollama
+      RAG_EMBEDDING_MODEL: ${EMBED_MODEL:-nomic-embed-text}
+      VECTOR_DB: qdrant
+      QDRANT_URI: http://qdrant:6333
+      QDRANT_API_KEY: ${QDRANT_API_KEY:?run scripts/install.sh to generate secrets}
+      # No phoning home
+      OFFLINE_MODE: "true"
+      HF_HUB_OFFLINE: "1"
+      ANONYMIZED_TELEMETRY: "false"
+      DO_NOT_TRACK: "true"
+      SCARF_NO_ANALYTICS: "true"
+    volumes:
+      - open_webui:/app/backend/data
+    networks: [backend]
+    depends_on: [ollama, qdrant, docling]
+
+  ollama:
+    image: ollama/ollama:${OLLAMA_TAG:-latest}
+    restart: unless-stopped
+    environment:
+      OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:-30m}
+    volumes:
+      - ollama:/root/.ollama
+    networks: [backend]
+
+  qdrant:
+    image: qdrant/qdrant:${QDRANT_TAG:-latest}
+    restart: unless-stopped
+    environment:
+      QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY:?run scripts/install.sh to generate secrets}
+      QDRANT__TELEMETRY_DISABLED: "true"
+    volumes:
+      - qdrant:/qdrant/storage
+    networks: [backend]
+
+  docling:
+    image: quay.io/docling-project/docling-serve:${DOCLING_TAG:-latest}
+    restart: unless-stopped
+    environment:
+      DOCLING_SERVE_ENABLE_UI: "false"
+    networks: [backend]
+
+  # ---- Monitoring (start with: docker compose --profile monitoring up -d) ----
+  node-exporter:
+    image: prom/node-exporter:${NODE_EXPORTER_TAG:-latest}
+    profiles: [monitoring]
+    restart: unless-stopped
+    command: ["--path.rootfs=/host"]
+    pid: host
+    volumes:
+      - /:/host:ro,rslave
+    networks: [monitoring]
+
+  prometheus:
+    image: prom/prometheus:${PROMETHEUS_TAG:-latest}
+    profiles: [monitoring]
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=${PROM_RETENTION:-30d}
+    ports:
+      # Default: only this machine. Set MONITOR_BIND to the WireGuard IP
+      # so your central Prometheus/Grafana can federate from it.
+      - "${MONITOR_BIND:-127.0.0.1}:9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus:/prometheus
+    networks: [monitoring]
+
+  grafana:
+    image: grafana/grafana:${GRAFANA_TAG:-latest}
+    profiles: [monitoring]
+    restart: unless-stopped
+    ports:
+      - "${MONITOR_BIND:-127.0.0.1}:3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?run scripts/install.sh to generate secrets}
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana:/var/lib/grafana
+    networks: [monitoring]
+
+networks:
+  frontend: {}
+  backend:
+    internal: true
+  monitoring: {}
+
+volumes:
+  caddy_data: {}
+  caddy_config: {}
+  open_webui: {}
+  ollama: {}
+  qdrant: {}
+  prometheus: {}
+  grafana: {}

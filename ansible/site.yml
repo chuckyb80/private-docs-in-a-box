@@ -1,0 +1,171 @@
+---
+# Prepare a fresh Ubuntu box and install Private Docs in a Box.
+#   cd ansible
+#   ansible-galaxy collection install -r requirements.yml
+#   ansible-playbook -i inventory.ini site.yml
+# NVIDIA driver: install it first (sudo ubuntu-drivers install) and reboot.
+- name: Private Docs in a Box host
+  hosts: pdib
+  become: true
+  vars:
+    pdib_repo: "https://github.com/Chuckyb80/private-docs-in-a-box.git"
+    pdib_version: main
+    pdib_dir: /opt/pdib
+    pdib_user: "{{ ansible_user }}"
+    pdib_gpu: false
+    lan_cidr: 192.168.0.0/16
+    admin_cidr: "{{ lan_cidr }}"
+    wireguard_port: 51820
+    enable_wireguard_port: false
+
+  tasks:
+    - name: Base packages
+      ansible.builtin.apt:
+        name: [ca-certificates, curl, git, gnupg, ufw, unattended-upgrades, openssl]
+        state: present
+        update_cache: true
+
+    - name: Keyrings folder
+      ansible.builtin.file:
+        path: /etc/apt/keyrings
+        state: directory
+        mode: "0755"
+
+    # ---- Docker from Docker's own repository ----
+    - name: Docker signing key
+      ansible.builtin.get_url:
+        url: https://download.docker.com/linux/ubuntu/gpg
+        dest: /etc/apt/keyrings/docker.asc
+        mode: "0644"
+
+    - name: Docker repository
+      ansible.builtin.apt_repository:
+        repo: >-
+          deb [arch={{ 'amd64' if ansible_architecture == 'x86_64' else 'arm64' }}
+          signed-by=/etc/apt/keyrings/docker.asc]
+          https://download.docker.com/linux/ubuntu {{ ansible_distribution_release }} stable
+        filename: docker
+        state: present
+
+    - name: Docker engine and Compose plugin
+      ansible.builtin.apt:
+        name: [docker-ce, docker-ce-cli, containerd.io, docker-buildx-plugin, docker-compose-plugin]
+        state: present
+        update_cache: true
+
+    - name: Let the admin user run Docker
+      ansible.builtin.user:
+        name: "{{ pdib_user }}"
+        groups: docker
+        append: true
+
+    # ---- NVIDIA Container Toolkit (GPU boxes only) ----
+    - name: NVIDIA toolkit
+      when: pdib_gpu | bool
+      block:
+        - name: NVIDIA toolkit signing key
+          ansible.builtin.get_url:
+            url: https://nvidia.github.io/libnvidia-container/gpgkey
+            dest: /etc/apt/keyrings/nvidia-container-toolkit.asc
+            mode: "0644"
+
+        - name: NVIDIA toolkit repository
+          ansible.builtin.apt_repository:
+            repo: >-
+              deb [signed-by=/etc/apt/keyrings/nvidia-container-toolkit.asc]
+              https://nvidia.github.io/libnvidia-container/stable/deb/$(ARCH) /
+            filename: nvidia-container-toolkit
+            state: present
+
+        - name: Install NVIDIA Container Toolkit
+          ansible.builtin.apt:
+            name: nvidia-container-toolkit
+            state: present
+            update_cache: true
+
+        - name: Wire the toolkit into Docker
+          ansible.builtin.command: nvidia-ctk runtime configure --runtime=docker
+          register: nvidia_ctk
+          changed_when: "'Wrote updated config' in nvidia_ctk.stdout"
+          notify: Restart docker
+
+    # ---- Firewall: deny by default, HTTPS from the office LAN only ----
+    - name: Firewall default deny incoming
+      community.general.ufw:
+        default: deny
+        direction: incoming
+
+    - name: Firewall allow SSH from admin network
+      community.general.ufw:
+        rule: allow
+        port: "22"
+        proto: tcp
+        src: "{{ admin_cidr }}"
+
+    - name: Firewall allow HTTP/HTTPS from LAN
+      community.general.ufw:
+        rule: allow
+        port: "{{ item }}"
+        proto: tcp
+        src: "{{ lan_cidr }}"
+      loop: ["80", "443"]
+
+    - name: Firewall allow WireGuard (remote care plan)
+      when: enable_wireguard_port | bool
+      community.general.ufw:
+        rule: allow
+        port: "{{ wireguard_port | string }}"
+        proto: udp
+
+    - name: Firewall on
+      community.general.ufw:
+        state: enabled
+
+    - name: Automatic security updates for the OS
+      ansible.builtin.copy:
+        dest: /etc/apt/apt.conf.d/20auto-upgrades
+        content: |
+          APT::Periodic::Update-Package-Lists "1";
+          APT::Periodic::Unattended-Upgrade "1";
+        mode: "0644"
+
+    # ---- The stack ----
+    - name: Stack folder owned by the admin user
+      ansible.builtin.file:
+        path: "{{ pdib_dir }}"
+        state: directory
+        owner: "{{ pdib_user }}"
+        mode: "0750"
+
+    - name: Get the template
+      become: true
+      become_user: "{{ pdib_user }}"
+      ansible.builtin.git:
+        repo: "{{ pdib_repo }}"
+        dest: "{{ pdib_dir }}"
+        version: "{{ pdib_version }}"
+        update: false
+
+    - name: Flush handlers before install
+      ansible.builtin.meta: flush_handlers
+
+    - name: Install or refresh the stack
+      become: true
+      become_user: "{{ pdib_user }}"
+      ansible.builtin.command: "{{ pdib_dir }}/scripts/install.sh"
+      args:
+        chdir: "{{ pdib_dir }}"
+      register: pdib_install
+      changed_when: "'Generated' in pdib_install.stdout or 'Created .env' in pdib_install.stdout"
+
+    - name: Backup and update timers
+      ansible.builtin.command: "{{ pdib_dir }}/scripts/enable-timers.sh"
+      args:
+        chdir: "{{ pdib_dir }}"
+      changed_when: false
+
+  handlers:
+    - name: Restart docker
+      ansible.builtin.service:
+        name: docker
+        state: restarted

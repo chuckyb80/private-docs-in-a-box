@@ -1,0 +1,9 @@
+[Unit]
+Description=Private Docs in a Box - nightly backup
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/pdib
+ExecStart=/opt/pdib/scripts/backup.sh

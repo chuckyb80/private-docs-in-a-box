@@ -1,0 +1,100 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    # Weekly re-scan: new CVEs appear in images that haven't changed.
+    - cron: "17 6 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: Lint and validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compose files are valid
+        run: |
+          cp .env.example .env
+          for k in WEBUI_SECRET_KEY QDRANT_API_KEY GRAFANA_ADMIN_PASSWORD; do sed -i "s/^$k=$/$k=ci/" .env; done
+          docker compose --profile monitoring config -q
+          docker compose -f compose.yaml -f compose.gpu.yaml --profile monitoring config -q
+
+      - name: Backend network is internal
+        run: |
+          docker compose config --format json | jq -e '.networks.backend.internal == true'
+
+      - name: Shell scripts
+        run: shellcheck -x scripts/*.sh
+
+      - name: YAML and Ansible
+        run: |
+          pip install --quiet yamllint ansible-core ansible-lint
+          yamllint -s .
+          ansible-galaxy collection install -r ansible/requirements.yml
+          cd ansible && ansible-lint site.yml
+
+  security:
+    name: Security scans (evidence)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Prepare
+        run: |
+          mkdir -p reports
+          cp .env.example .env
+          for k in WEBUI_SECRET_KEY QDRANT_API_KEY GRAFANA_ADMIN_PASSWORD; do sed -i "s/^$k=$/$k=ci/" .env; done
+
+      - name: Secret scan (gitleaks) - fails the build on a leaked secret
+        run: |
+          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:latest \
+            detect --source /repo --no-banner --redact \
+            --report-format json --report-path /repo/reports/gitleaks.json
+
+      - name: Code scan (Semgrep)
+        run: |
+          docker run --rm -v "$PWD:/src" semgrep/semgrep:latest \
+            semgrep scan --config p/default --metrics=off \
+            --json --output /src/reports/semgrep.json /src
+
+      - name: Config scan (Trivy)
+        run: |
+          docker run --rm -v "$PWD:/src" aquasec/trivy:latest \
+            config --format table --output /src/reports/trivy-config.txt /src
+
+      - name: Image scan (Trivy) - report only, upstream images
+        run: |
+          COMPOSE_FILE=compose.yaml:compose.gpu.yaml \
+            docker compose --profile monitoring config --images | sort -u > reports/images.txt
+          while read -r img; do
+            safe="$(echo "$img" | tr '/:' '__')"
+            docker run --rm -v "$PWD/reports:/r" aquasec/trivy:latest \
+              image --quiet --severity HIGH,CRITICAL --ignore-unfixed \
+              --format table --output "/r/image-${safe}.txt" "$img" || echo "scan failed: $img"
+          done < reports/images.txt
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "## Security evidence ($(date -u +%F))"
+            echo "Commit: ${GITHUB_SHA}"
+            echo "Images scanned:"; sed 's/^/- /' reports/images.txt 2>/dev/null || true
+            echo "Semgrep findings: $(jq '.results | length' reports/semgrep.json 2>/dev/null || echo n/a)"
+          } | tee reports/SUMMARY.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep reports for 90 days
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-evidence-${{ github.sha }}
+          path: reports/
+          retention-days: 90

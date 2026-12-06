@@ -1,0 +1,28 @@
+# NVIDIA GPU add-on. scripts/install.sh turns this on automatically when
+# nvidia-smi works, by setting COMPOSE_FILE=compose.yaml:compose.gpu.yaml in .env.
+# Needs the NVIDIA driver and the NVIDIA Container Toolkit on the host
+# (the Ansible playbook installs the toolkit when gpu=true).
+
+services:
+  ollama:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+  dcgm-exporter:
+    image: nvcr.io/nvidia/k8s/dcgm-exporter:${DCGM_TAG:-latest}
+    profiles: [monitoring]
+    restart: unless-stopped
+    cap_add: [SYS_ADMIN]
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    networks: [monitoring]
