@@ -96,7 +96,7 @@ services:
     ports:
       # Default: only this machine. Set MONITOR_BIND to the WireGuard IP
       # so your central Prometheus/Grafana can federate from it.
-      - "${MONITOR_BIND:-127.0.0.1}:9090:9090"
+      - "${MONITOR_BIND:-127.0.0.1}:${PROM_PORT:-9090}:9090"
     volumes:
       - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus:/prometheus
@@ -107,7 +107,7 @@ services:
     profiles: [monitoring]
     restart: unless-stopped
     ports:
-      - "${MONITOR_BIND:-127.0.0.1}:3000:3000"
+      - "${MONITOR_BIND:-127.0.0.1}:${GRAFANA_PORT:-3000}:3000"
     environment:
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?run scripts/install.sh to generate secrets}
       GF_ANALYTICS_REPORTING_ENABLED: "false"

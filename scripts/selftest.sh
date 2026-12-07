@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# pass/fail always return 0, so "A && pass || fail" is safe in this file.
+# shellcheck disable=SC2015
+# Acceptance test for a finished install. Run it before handover and after big updates.
+#   ADMIN_EMAIL=you@firm.com ADMIN_PASSWORD='...' ./scripts/selftest.sh
+# It signs in with an existing admin account (it never creates one), uploads a small
+# sample PDF, checks Docling read it, asks the model a question about it, checks the
+# answer used the document, deletes the sample, and proves the document services
+# cannot reach the internet. Needs curl and python3 (both standard on Ubuntu).
+set -uo pipefail
+# shellcheck source=scripts/lib.sh
+source "$(dirname "$0")/lib.sh"
+
+: "${ADMIN_EMAIL:?set ADMIN_EMAIL to an existing admin login}"
+: "${ADMIN_PASSWORD:?set ADMIN_PASSWORD}"
+need curl
+need python3
+
+host="$(env_get PDIB_HOSTNAME docs.local)"
+port="$(env_get HTTPS_PORT 443)"
+bind="$(env_get BIND_ADDR 127.0.0.1)"
+[[ "$bind" == "0.0.0.0" ]] && bind=127.0.0.1
+model="$(env_get CHAT_MODEL qwen3:8b)"
+base="https://${host}:${port}"
+pdf="$PDIB_ROOT/tests/sample-policy.pdf"
+CURL=(curl -sk --resolve "${host}:${port}:${bind}" --max-time 300)
+failures=0
+pass() { printf 'PASS  %s\n' "$*"; }
+fail() { printf 'FAIL  %s\n' "$*"; failures=$((failures + 1)); }
+json() { python3 -c "import sys,json
+try: d=json.load(sys.stdin)
+except Exception: d={}
+for k in sys.argv[1].split('.'):
+    d = d[int(k)] if isinstance(d, list) else (d or {}).get(k)
+print('' if d is None else d)" "$1"; }
+
+# 1. HTTPS front door
+code="$("${CURL[@]}" -o /dev/null -w '%{http_code}' "$base/health")"
+[[ "$code" == 200 ]] && pass "HTTPS through Caddy" || fail "HTTPS /health returned $code"
+
+# 2. Sign in
+creds="$(python3 -c 'import json,os;print(json.dumps({"email":os.environ["ADMIN_EMAIL"],"password":os.environ["ADMIN_PASSWORD"]}))')"
+tok="$("${CURL[@]}" -H 'Content-Type: application/json' -d "$creds" "$base/api/v1/auths/signin" | json token)"
+[[ -n "$tok" ]] && pass "signed in as admin" || { fail "sign-in failed"; exit 1; }
+auth=(-H "Authorization: Bearer $tok")
+
+# 3. Upload and read a PDF (Docling)
+fid="$("${CURL[@]}" "${auth[@]}" -F "file=@$pdf" "$base/api/v1/files/" | json id)"
+if [[ -z "$fid" ]]; then
+  fail "upload failed"
+else
+  st=""
+  for _ in $(seq 1 60); do
+    st="$("${CURL[@]}" "${auth[@]}" "$base/api/v1/files/$fid/process/status" | json status)"
+    [[ "$st" == completed || "$st" == failed ]] && break
+    sleep 5
+  done
+  text="$("${CURL[@]}" "${auth[@]}" "$base/api/v1/files/$fid" | json data.content)"
+  grep -q '11 years' <<<"$text" && pass "Docling read the PDF" || fail "PDF text not extracted (status: ${st:-unknown})"
+
+  # 4. Ask about it (retrieval + local model)
+  body="$(python3 -c 'import json,sys;print(json.dumps({"model":sys.argv[1],"stream":False,
+    "messages":[{"role":"user","content":"How many years are patient x-rays kept, and who approves early destruction?"}],
+    "files":[{"type":"file","id":sys.argv[2]}]}))' "$model" "$fid")"
+  answer="$("${CURL[@]}" "${auth[@]}" -H 'Content-Type: application/json' -d "$body" \
+    "$base/api/chat/completions" | json choices.0.message.content)"
+  printf '      answer: %s\n' "$(tr '\n' ' ' <<<"$answer" | cut -c1-200)"
+  grep -q '11' <<<"$answer" && pass "answer came from the document" || fail "answer did not use the document"
+
+  "${CURL[@]}" "${auth[@]}" -X DELETE -o /dev/null "$base/api/v1/files/$fid" && log "sample file removed"
+fi
+
+# 5. Network isolation, by IP so a DNS fault can't fake a pass
+probe() { docker run --rm --network "$1" alpine:3 sh -c 'nc -z -w 6 1.1.1.1 443' >/dev/null 2>&1; }
+if probe pdib_frontend; then
+  probe pdib_backend && fail "backend network CAN reach the internet" || pass "backend network has no internet route"
+  if docker exec pdib-open-webui-1 python3 -c "import socket;socket.create_connection(('1.1.1.1',443),6)" 2>/dev/null; then
+    fail "open-webui CAN reach the internet"
+  else
+    pass "open-webui cannot reach the internet"
+  fi
+else
+  log "SKIP  isolation check: this machine has no internet, so there is nothing to compare against"
+fi
+
+echo
+if (( failures == 0 )); then log "All checks passed"; else log "$failures check(s) failed"; fi
+exit $(( failures > 0 ))

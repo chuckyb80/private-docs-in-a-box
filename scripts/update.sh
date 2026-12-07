@@ -23,7 +23,9 @@ if [[ "$OFFLINE" == false ]]; then
   compose --profile monitoring pull
 fi
 
-compose --profile monitoring up -d --remove-orphans
+compose up -d --remove-orphans
+# Monitoring is optional: a problem there must not stop the document stack.
+compose --profile monitoring up -d || log "WARN: monitoring did not start (the core stack is fine)"
 log "Template after: $(git rev-parse --short HEAD 2>/dev/null || echo 'n/a')"
 
 log "Running images (evidence record):"
