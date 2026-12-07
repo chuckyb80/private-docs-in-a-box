@@ -64,6 +64,6 @@ Done. Next steps:
        docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt ./pdib-root.crt
   5. Turn on automatic backups and updates: sudo ./scripts/enable-timers.sh
   6. Run the acceptance test with the admin login from step 2:
-       ADMIN_EMAIL=... ADMIN_PASSWORD=... ./scripts/selftest.sh
+       ADMIN_EMAIL=<admin login> ./scripts/selftest.sh
   Grafana (this machine only): http://127.0.0.1:$(env_get GRAFANA_PORT 3000)  user: admin, password in .env
 EOF

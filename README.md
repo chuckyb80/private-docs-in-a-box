@@ -43,7 +43,7 @@ create the first account, which becomes the admin.
 Then prove it works end to end:
 
 ```bash
-ADMIN_EMAIL=you@firm.com ADMIN_PASSWORD='...' ./scripts/selftest.sh
+ADMIN_EMAIL=you@firm.com ./scripts/selftest.sh   # asks for the password
 ```
 
 ## Tested

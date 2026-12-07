@@ -2,7 +2,7 @@
 # pass/fail always return 0, so "A && pass || fail" is safe in this file.
 # shellcheck disable=SC2015
 # Acceptance test for a finished install. Run it before handover and after big updates.
-#   ADMIN_EMAIL=you@firm.com ADMIN_PASSWORD='...' ./scripts/selftest.sh
+#   ADMIN_EMAIL=you@firm.com ./scripts/selftest.sh     (asks for the admin's password)
 # It signs in with an existing admin account (it never creates one), uploads a small
 # sample PDF, checks Docling read it, asks the model a question about it, checks the
 # answer used the document, deletes the sample, and proves the document services
@@ -12,7 +12,10 @@ set -uo pipefail
 source "$(dirname "$0")/lib.sh"
 
 : "${ADMIN_EMAIL:?set ADMIN_EMAIL to an existing admin login}"
-: "${ADMIN_PASSWORD:?set ADMIN_PASSWORD}"
+if [[ -z "${ADMIN_PASSWORD:-}" ]]; then
+  read -r -s -p "Password for ${ADMIN_EMAIL}: " ADMIN_PASSWORD; echo
+fi
+export ADMIN_EMAIL ADMIN_PASSWORD
 need curl
 need python3
 
