@@ -44,8 +44,14 @@ fi
 
 # 4. Start
 mkdir -p logs
-compose --profile monitoring up -d
-log "Stack started"
+compose up -d
+log "Core stack started"
+# Monitoring is optional: a problem there must not stop the document stack.
+if compose --profile monitoring up -d; then
+  log "Monitoring started"
+else
+  log "WARN: monitoring did not start (the core stack is fine). See the error above."
+fi
 
 host="$(env_get PDIB_HOSTNAME docs.local)"
 cat <<EOF

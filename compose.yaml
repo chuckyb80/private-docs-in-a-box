@@ -82,7 +82,8 @@ services:
     command: ["--path.rootfs=/host"]
     pid: host
     volumes:
-      - /:/host:ro,rslave
+      # Plain read-only bind: 'rslave' fails where / is not a shared mount (WSL2, some VMs).
+      - /:/host:ro
     networks: [monitoring]
 
   prometheus:
