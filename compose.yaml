@@ -33,6 +33,10 @@ services:
       # Documents: Docling reads them, Ollama embeds them, Qdrant stores the vectors
       CONTENT_EXTRACTION_ENGINE: docling
       DOCLING_SERVER_URL: http://docling:5001
+      # Small local models don't call tools reliably. In the default "native" mode an
+      # attached file is only reachable through tools, so the web UI answered without the
+      # document (seen Dec 11 on v0.13.5). Legacy mode puts the file's text in the prompt.
+      DEFAULT_MODEL_PARAMS: '{"function_calling": "${FUNCTION_CALLING:-legacy}"}'
       RAG_EMBEDDING_ENGINE: ollama
       RAG_EMBEDDING_MODEL: ${EMBED_MODEL:-nomic-embed-text}
       VECTOR_DB: qdrant

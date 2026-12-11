@@ -46,6 +46,10 @@ Then prove it works end to end:
 ADMIN_EMAIL=you@firm.com ./scripts/selftest.sh   # asks for the password
 ```
 
+The first run on a new box may report the web UI file mode as wrong: Open WebUI keeps
+its own copy of that setting. Run it once with `FIX=1` in front to correct it. Without
+this, answers in the browser can ignore attached files even though the API test passes.
+
 ## Tested
 
 First real install: WSL2 Ubuntu on Windows 11, Docker 29, CPU mode with `qwen3:0.6b`
