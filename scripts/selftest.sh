@@ -19,6 +19,12 @@ export ADMIN_EMAIL ADMIN_PASSWORD
 need curl
 need python3
 
+# Keep a dated copy of the results; evidence-pack.sh adds the newest to the client's pack.
+mkdir -p logs
+report="logs/selftest-$(date +%Y%m%d-%H%M%S).log"
+exec > >(tee -a "$report") 2>&1
+log "Selftest on $(hostname), template $(git rev-parse --short HEAD 2>/dev/null || echo n/a)"
+
 host="$(env_get PDIB_HOSTNAME docs.local)"
 port="$(env_get HTTPS_PORT 443)"
 bind="$(env_get BIND_ADDR 127.0.0.1)"
@@ -93,4 +99,5 @@ fi
 
 echo
 if (( failures == 0 )); then log "All checks passed"; else log "$failures check(s) failed"; fi
+log "Report saved: $report"
 exit $(( failures > 0 ))

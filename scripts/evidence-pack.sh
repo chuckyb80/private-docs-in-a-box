@@ -20,6 +20,18 @@ mkdir -p "$out"
   compose ps --format 'table {{.Service}}\t{{.Ports}}'
 } > "$out/summary.md"
 
+latest_selftest="$(find logs -name 'selftest-*.log' -printf '%T@ %p\n' 2>/dev/null | sort -n | tail -n 1 | cut -d' ' -f2-)"
+if [[ -n "$latest_selftest" ]]; then
+  {
+    echo
+    echo "## Latest acceptance test ($(basename "$latest_selftest"))"
+    grep -E '^(PASS|FAIL|SKIP)|All checks passed|check\(s\) failed' "$latest_selftest"
+  } >> "$out/summary.md"
+  cp "$latest_selftest" "$out/"
+else
+  printf '\n## Latest acceptance test\nNone on file: run scripts/selftest.sh before the next pack.\n' >> "$out/summary.md"
+fi
+
 compose --profile monitoring images > "$out/images.txt"
 cp logs/update-*.log "$out/" 2>/dev/null || true
 cp logs/backup.log "$out/" 2>/dev/null || true
