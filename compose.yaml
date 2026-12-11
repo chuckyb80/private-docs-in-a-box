@@ -14,6 +14,7 @@ services:
       - "${BIND_ADDR:-0.0.0.0}:${HTTPS_PORT:-443}:443"
     environment:
       PDIB_HOSTNAME: ${PDIB_HOSTNAME:-docs.local}
+      HTTPS_PORT: ${HTTPS_PORT:-443}
     volumes:
       - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data

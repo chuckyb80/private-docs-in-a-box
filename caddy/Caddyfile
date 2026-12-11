@@ -7,7 +7,7 @@
 }
 
 http://{$PDIB_HOSTNAME} {
-	redir https://{host}{uri} permanent
+	redir https://{host}:{$HTTPS_PORT:443}{uri} permanent
 }
 
 {$PDIB_HOSTNAME} {

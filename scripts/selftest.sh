@@ -27,6 +27,8 @@ model="$(env_get CHAT_MODEL qwen3:8b)"
 base="https://${host}:${port}"
 pdf="$PDIB_ROOT/tests/sample-policy.pdf"
 CURL=(curl -sk --resolve "${host}:${port}:${bind}" --max-time 300)
+# Secrets never go on curl's command line (other users can read it in `ps`).
+tmp="$(mktemp -d)"; chmod 700 "$tmp"; trap 'rm -rf "$tmp"' EXIT
 failures=0
 pass() { printf 'PASS  %s\n' "$*"; }
 fail() { printf 'FAIL  %s\n' "$*"; failures=$((failures + 1)); }
@@ -43,9 +45,11 @@ code="$("${CURL[@]}" -o /dev/null -w '%{http_code}' "$base/health")"
 
 # 2. Sign in
 creds="$(python3 -c 'import json,os;print(json.dumps({"email":os.environ["ADMIN_EMAIL"],"password":os.environ["ADMIN_PASSWORD"]}))')"
-tok="$("${CURL[@]}" -H 'Content-Type: application/json' -d "$creds" "$base/api/v1/auths/signin" | json token)"
+tok="$(printf '%s' "$creds" | "${CURL[@]}" -H 'Content-Type: application/json' -d @- "$base/api/v1/auths/signin" | json token)"
+unset creds
 [[ -n "$tok" ]] && pass "signed in as admin" || { fail "sign-in failed"; exit 1; }
-auth=(-H "Authorization: Bearer $tok")
+printf 'Authorization: Bearer %s\n' "$tok" > "$tmp/auth"; unset tok
+auth=(-H "@$tmp/auth")
 
 # 3. Upload and read a PDF (Docling)
 fid="$("${CURL[@]}" "${auth[@]}" -F "file=@$pdf" "$base/api/v1/files/" | json id)"
@@ -68,7 +72,8 @@ else
   answer="$("${CURL[@]}" "${auth[@]}" -H 'Content-Type: application/json' -d "$body" \
     "$base/api/chat/completions" | json choices.0.message.content)"
   printf '      answer: %s\n' "$(tr '\n' ' ' <<<"$answer" | cut -c1-200)"
-  grep -q '11' <<<"$answer" && pass "answer came from the document" || fail "answer did not use the document"
+  grep -qw '11' <<<"$answer" && grep -qi 'priya' <<<"$answer" \
+    && pass "answer came from the document" || fail "answer did not use the document"
 
   "${CURL[@]}" "${auth[@]}" -X DELETE -o /dev/null "$base/api/v1/files/$fid" && log "sample file removed"
 fi
@@ -77,7 +82,7 @@ fi
 probe() { docker run --rm --network "$1" alpine:3 sh -c 'nc -z -w 6 1.1.1.1 443' >/dev/null 2>&1; }
 if probe pdib_frontend; then
   probe pdib_backend && fail "backend network CAN reach the internet" || pass "backend network has no internet route"
-  if docker exec pdib-open-webui-1 python3 -c "import socket;socket.create_connection(('1.1.1.1',443),6)" 2>/dev/null; then
+  if compose exec -T open-webui python3 -c "import socket;socket.create_connection(('1.1.1.1',443),6)" 2>/dev/null; then
     fail "open-webui CAN reach the internet"
   else
     pass "open-webui cannot reach the internet"
