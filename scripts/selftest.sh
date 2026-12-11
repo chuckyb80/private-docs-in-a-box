@@ -3,6 +3,7 @@
 # shellcheck disable=SC2015
 # Acceptance test for a finished install. Run it before handover and after big updates.
 #   ADMIN_EMAIL=you@firm.com ./scripts/selftest.sh     (asks for the admin's password)
+#   FIX=1 ADMIN_EMAIL=... ./scripts/selftest.sh         (also corrects the web UI file mode)
 # It signs in with an existing admin account (it never creates one), uploads a small
 # sample PDF, checks Docling read it, asks the model a question about it, checks the
 # answer used the document, deletes the sample, and proves the document services
@@ -56,6 +57,25 @@ unset creds
 [[ -n "$tok" ]] && pass "signed in as admin" || { fail "sign-in failed"; exit 1; }
 printf 'Authorization: Bearer %s\n' "$tok" > "$tmp/auth"; unset tok
 auth=(-H "@$tmp/auth")
+
+# 2b. File mode the web UI uses. API calls (below) always preload files, so they pass
+# even when staff in the browser would get answers that ignore the document.
+# On an existing install the stored setting wins over .env; FIX=1 writes it.
+want_fc="$(env_get FUNCTION_CALLING legacy)"
+cfg="$("${CURL[@]}" "${auth[@]}" "$base/api/v1/configs/models")"
+have_fc="$(json DEFAULT_MODEL_PARAMS.function_calling <<<"$cfg")"
+if [[ "${have_fc:-native}" == "$want_fc" ]]; then
+  pass "web UI file mode is $want_fc"
+elif [[ "${FIX:-0}" == 1 ]]; then
+  new="$(python3 -c 'import sys,json
+d=json.loads(sys.argv[1]); p=d.get("DEFAULT_MODEL_PARAMS") or {}
+p["function_calling"]=sys.argv[2]; d["DEFAULT_MODEL_PARAMS"]=p; print(json.dumps(d))' "$cfg" "$want_fc")"
+  got="$(printf '%s' "$new" | "${CURL[@]}" "${auth[@]}" -H 'Content-Type: application/json' -d @- \
+    "$base/api/v1/configs/models" | json DEFAULT_MODEL_PARAMS.function_calling)"
+  [[ "$got" == "$want_fc" ]] && pass "web UI file mode set to $want_fc (was ${have_fc:-native})" || fail "could not set web UI file mode"
+else
+  fail "web UI file mode is ${have_fc:-native}, .env wants $want_fc: browser answers may ignore attached files (re-run with FIX=1)"
+fi
 
 # 3. Upload and read a PDF (Docling)
 fid="$("${CURL[@]}" "${auth[@]}" -F "file=@$pdf" "$base/api/v1/files/" | json id)"
