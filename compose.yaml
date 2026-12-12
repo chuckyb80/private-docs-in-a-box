@@ -10,10 +10,11 @@ services:
     image: caddy:${CADDY_TAG:-2}
     restart: unless-stopped
     ports:
-      - "${BIND_ADDR:-0.0.0.0}:80:80"
-      - "${BIND_ADDR:-0.0.0.0}:443:443"
+      - "${BIND_ADDR:-0.0.0.0}:${HTTP_PORT:-80}:80"
+      - "${BIND_ADDR:-0.0.0.0}:${HTTPS_PORT:-443}:443"
     environment:
       PDIB_HOSTNAME: ${PDIB_HOSTNAME:-docs.local}
+      HTTPS_PORT: ${HTTPS_PORT:-443}
     volumes:
       - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
@@ -32,6 +33,10 @@ services:
       # Documents: Docling reads them, Ollama embeds them, Qdrant stores the vectors
       CONTENT_EXTRACTION_ENGINE: docling
       DOCLING_SERVER_URL: http://docling:5001
+      # Small local models don't call tools reliably. In the default "native" mode an
+      # attached file is only reachable through tools, so the web UI answered without the
+      # document (seen Dec 11 on v0.13.5). Legacy mode puts the file's text in the prompt.
+      DEFAULT_MODEL_PARAMS: '{"function_calling": "${FUNCTION_CALLING:-legacy}"}'
       RAG_EMBEDDING_ENGINE: ollama
       RAG_EMBEDDING_MODEL: ${EMBED_MODEL:-nomic-embed-text}
       VECTOR_DB: qdrant
@@ -82,7 +87,8 @@ services:
     command: ["--path.rootfs=/host"]
     pid: host
     volumes:
-      - /:/host:ro,rslave
+      # Plain read-only bind: 'rslave' fails where / is not a shared mount (WSL2, some VMs).
+      - /:/host:ro
     networks: [monitoring]
 
   prometheus:
@@ -95,7 +101,7 @@ services:
     ports:
       # Default: only this machine. Set MONITOR_BIND to the WireGuard IP
       # so your central Prometheus/Grafana can federate from it.
-      - "${MONITOR_BIND:-127.0.0.1}:9090:9090"
+      - "${MONITOR_BIND:-127.0.0.1}:${PROM_PORT:-9090}:9090"
     volumes:
       - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus:/prometheus
@@ -106,7 +112,7 @@ services:
     profiles: [monitoring]
     restart: unless-stopped
     ports:
-      - "${MONITOR_BIND:-127.0.0.1}:3000:3000"
+      - "${MONITOR_BIND:-127.0.0.1}:${GRAFANA_PORT:-3000}:3000"
     environment:
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?run scripts/install.sh to generate secrets}
       GF_ANALYTICS_REPORTING_ENABLED: "false"

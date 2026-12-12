@@ -44,8 +44,14 @@ fi
 
 # 4. Start
 mkdir -p logs
-compose --profile monitoring up -d
-log "Stack started"
+compose up -d
+log "Core stack started"
+# Monitoring is optional: a problem there must not stop the document stack.
+if compose --profile monitoring up -d; then
+  log "Monitoring started"
+else
+  log "WARN: monitoring did not start (the core stack is fine). See the error above."
+fi
 
 host="$(env_get PDIB_HOSTNAME docs.local)"
 cat <<EOF
@@ -57,5 +63,7 @@ Done. Next steps:
   4. Install Caddy's root certificate on staff PCs so the browser trusts the site:
        docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt ./pdib-root.crt
   5. Turn on automatic backups and updates: sudo ./scripts/enable-timers.sh
-  Grafana (this machine only): http://127.0.0.1:3000  user: admin, password in .env
+  6. Run the acceptance test with the admin login from step 2:
+       ADMIN_EMAIL=<admin login> ./scripts/selftest.sh
+  Grafana (this machine only): http://127.0.0.1:$(env_get GRAFANA_PORT 3000)  user: admin, password in .env
 EOF

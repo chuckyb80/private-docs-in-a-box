@@ -8,7 +8,8 @@ reach it. This stack produces that evidence automatically.
 | Evidence | Where it comes from | How often |
 |---|---|---|
 | Document services have no internet route | `docker network inspect pdib_backend` (in the evidence pack); also checked in CI | Every build, plus monthly |
-| Exact software versions running | `logs/update-*.log` (image digests) | Every update |
+| Exact software versions running | `logs/update-*.log` (image digests); `.env.example` pins each image by digest | Every update |
+| It works end to end, and the document services have no internet route | `logs/selftest-*.log` (PASS/FAIL lines; newest one goes in the evidence pack) | Before handover, after updates |
 | Known vulnerabilities in those images | CI Trivy image reports | Every push, plus weekly |
 | No secrets committed to the template | CI gitleaks (fails the build) | Every push |
 | Code and config problems | CI Semgrep and Trivy config reports | Every push |
